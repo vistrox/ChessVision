@@ -29,7 +29,7 @@ Camera / Board Photo
 
 ## Key Features
 
-- **Dual Inference Backends:** Supports both **ONNX Runtime** (lightweight edge deployment with zero PyTorch dependency) and **Ultralytics PyTorch (`.pt`)**.
+- **Dual Inference Backends + Automatic Fallback:** Supports both **ONNX Runtime** (lightweight edge deployment with zero PyTorch dependency) and **Ultralytics PyTorch (`.pt`)**, plus `FallbackChessDetector` which runs **v1 (12-class)** first and automatically falls back to **v2 (multi-angle `chess_piece` localizer)** whenever v1 finds fewer than 6 pieces under domain shift (`fallback_used: true` in JSON).
 - **Over-the-Board Game Recorder (`chessvision/recorder.py`):** Maps each piece’s bottom-center bounding-box anchor onto `a1–h8`, exports **FEN piece placement**, tracks **White vs. Black material balance**, and infers moves across snapshots.
 - **FastAPI Model API (`api/main.py`):**
   - `GET /health` — liveness & loaded backend status

@@ -10,6 +10,7 @@ from api.main import _recorder, app, set_detector
 from chessvision.config import CHESS_CLASSES
 from chessvision.detector import (
     Detection,
+    FallbackChessDetector,
     PredictionResult,
     letterbox,
     postprocess_yolov8_output,
@@ -159,3 +160,47 @@ def test_fastapi_endpoints() -> None:
     sess_resp = client.get("/record/session")
     assert sess_resp.status_code == 200
     assert sess_resp.json()["total_snapshots"] == 1
+
+
+def test_fallback_detector_triggers_only_on_low_primary_counts() -> None:
+    class StubModel:
+        def __init__(self, label: str, count: int) -> None:
+            self.backend = f"stub-{label}"
+            self.label = label
+            self.count = count
+            self.calls = 0
+
+        def predict(self, image_bgr: np.ndarray, conf_threshold=None, iou_threshold=None):
+            self.calls += 1
+            dets = [
+                Detection(0, self.label, 0.85, (10, 10, 50, 50))
+                for _ in range(self.count)
+            ]
+            return PredictionResult(
+                detections=dets,
+                inference_ms=10.0,
+                backend=self.backend,
+                image_width=image_bgr.shape[1],
+                image_height=image_bgr.shape[0],
+                board_summary=summarize_board(dets),
+            )
+
+    img = np.zeros((200, 200, 3), dtype=np.uint8)
+
+    # Case 1: Primary finds only 2 pieces (< 6) -> automatically falls back to v2 (15 pieces)
+    v1_low = StubModel("white-pawn", 2)
+    v2_high = StubModel("chess_piece", 15)
+    wrapper = FallbackChessDetector(v1_low, v2_high, min_primary_detections=6)  # type: ignore[arg-type]
+    res = wrapper.predict(img)
+    assert res.fallback_used is True
+    assert len(res.detections) == 15
+    assert v2_high.calls == 1
+
+    # Case 2: Primary finds 12 pieces (>= 6) -> keeps v1 12-class output, skips v2 completely
+    v1_good = StubModel("white-pawn", 12)
+    v2_unused = StubModel("chess_piece", 15)
+    wrapper_fast = FallbackChessDetector(v1_good, v2_unused, min_primary_detections=6)  # type: ignore[arg-type]
+    res_fast = wrapper_fast.predict(img)
+    assert res_fast.fallback_used is False
+    assert len(res_fast.detections) == 12
+    assert v2_unused.calls == 0

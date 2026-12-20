@@ -48,10 +48,12 @@ class PredictionResult:
     image_width: int
     image_height: int
     board_summary: Dict[str, object]
+    fallback_used: bool = False
 
     def to_dict(self) -> Dict[str, object]:
         return {
             "backend": self.backend,
+            "fallback_used": self.fallback_used,
             "image_size": {"width": self.image_width, "height": self.image_height},
             "inference_ms": round(self.inference_ms, 2),
             "total_detections": len(self.detections),
@@ -385,3 +387,45 @@ class ChessDetector:
             )
         detections.sort(key=lambda d: d.confidence, reverse=True)
         return detections
+
+
+class FallbackChessDetector:
+    """Runs primary 12-class detector first and falls back to multi-angle localizer on low counts."""
+
+    def __init__(
+        self,
+        primary: ChessDetector,
+        fallback: ChessDetector,
+        min_primary_detections: int = 6,
+    ) -> None:
+        self.primary = primary
+        self.fallback = fallback
+        self.min_primary_detections = min_primary_detections
+        self.backend = f"{primary.backend} + fallback({fallback.backend})"
+
+    def predict(
+        self,
+        image_bgr: np.ndarray,
+        conf_threshold: Optional[float] = None,
+        iou_threshold: Optional[float] = None,
+    ) -> PredictionResult:
+        primary_res = self.primary.predict(
+            image_bgr, conf_threshold=conf_threshold, iou_threshold=iou_threshold
+        )
+        if len(primary_res.detections) >= self.min_primary_detections:
+            return primary_res
+
+        fallback_res = self.fallback.predict(
+            image_bgr, conf_threshold=conf_threshold, iou_threshold=iou_threshold
+        )
+        if len(fallback_res.detections) > len(primary_res.detections):
+            return PredictionResult(
+                detections=fallback_res.detections,
+                inference_ms=primary_res.inference_ms + fallback_res.inference_ms,
+                backend=f"{fallback_res.backend} [fallback from v1]",
+                image_width=fallback_res.image_width,
+                image_height=fallback_res.image_height,
+                board_summary=fallback_res.board_summary,
+                fallback_used=True,
+            )
+        return primary_res

@@ -13,10 +13,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from chessvision.config import DetectorConfig
-from chessvision.detector import ChessDetector, draw_detections
+from chessvision.detector import ChessDetector, FallbackChessDetector, draw_detections
 from chessvision.recorder import BoardRecorder
 
 DEFAULT_MODEL_PATH = os.getenv("CHESSVISION_MODEL", "models/chessvision_yolov8n.onnx")
+DEFAULT_FALLBACK_MODEL_PATH = os.getenv(
+    "CHESSVISION_FALLBACK_MODEL", "models/chessvision_yolov8s.onnx"
+)
+FALLBACK_MIN_DETECTIONS = int(os.getenv("CHESSVISION_FALLBACK_MIN_DET", "6"))
 
 app = FastAPI(
     title="ChessVision Object Detection & Game Recorder API",
@@ -47,6 +51,7 @@ class BoardSummaryOut(BaseModel):
 
 class PredictResponse(BaseModel):
     backend: str
+    fallback_used: bool = False
     image_size: Dict[str, int]
     inference_ms: float
     total_detections: int
@@ -54,14 +59,14 @@ class PredictResponse(BaseModel):
     detections: List[DetectionOut]
 
 
-def set_detector(detector: Optional[ChessDetector]) -> None:
+def set_detector(detector: Optional[object]) -> None:
     """Inject a detector instance (used for startup loading and unit tests)."""
     global _detector
-    _detector = detector
+    _detector = detector  # type: ignore[assignment]
 
 
-def get_detector() -> ChessDetector:
-    """Lazy-load the configured model on first request."""
+def get_detector() -> object:
+    """Lazy-load the primary 12-class model and attach multi-angle v2 fallback if present."""
     global _detector
     if _detector is None:
         model_file = Path(DEFAULT_MODEL_PATH)
@@ -74,7 +79,17 @@ def get_detector() -> ChessDetector:
                     "or set CHESSVISION_MODEL to a valid .onnx or .pt path."
                 ),
             )
-        _detector = ChessDetector(model_file, config=DetectorConfig())
+        primary = ChessDetector(model_file, config=DetectorConfig())
+        fallback_file = Path(DEFAULT_FALLBACK_MODEL_PATH)
+        if fallback_file.exists() and fallback_file.resolve() != model_file.resolve():
+            fallback = ChessDetector(fallback_file, config=DetectorConfig())
+            _detector = FallbackChessDetector(
+                primary=primary,
+                fallback=fallback,
+                min_primary_detections=FALLBACK_MIN_DETECTIONS,
+            )  # type: ignore[assignment]
+        else:
+            _detector = primary
     return _detector
 
 
