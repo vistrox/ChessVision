@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+runs/
+*.pt
+*.onnx
+!models/.gitkeep
+!models/chessvision_yolov8n.onnx
+.DS_Store
+.env
