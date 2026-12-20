@@ -8,5 +8,6 @@ runs/
 *.onnx
 !models/.gitkeep
 !models/chessvision_yolov8n.onnx
+!models/chessvision_yolov8s.onnx
 .DS_Store
 .env

@@ -67,15 +67,36 @@ Trained on the Roboflow Chess Pieces dataset (202 train / 58 val images, 386 val
 
 ---
 
-## Error Analysis: Domain Shift & v2 Iteration
+## Error Analysis: Domain Shift & v1 vs. v2 Iteration
 
-Although **v1 (`YOLOv8n`)** achieved **99.2% mAP@50** on the held-out Roboflow validation split, testing the exported ONNX model on unseen real-world boards/angles revealed clear **single-setup domain shift**:
-- **Root Cause:** All 202 training images in the baseline dataset (`chess-pieces-new`) came from a single green-and-white vinyl board, identical plastic Staunton pieces, and one fixed overhead angle/lighting setup.
-- **v2 Fix (in progress in `notebooks/train_chessvision_colab.ipynb`):**
-  1. Switch to a **multi-angle chess dataset** (`myroboflowprojects/chess-pieces-hq`) to add viewpoint and board diversity.
-  2. Upgrade backbone from **`yolov8n` (3M)** → **`yolov8s` (11M)** for finer distinction between similar pieces (bishops/pawns/queens).
-  3. Add stronger **domain-randomization augmentations** (`degrees=20`, `perspective=0.0005`, `hsv_h/s/v`, `scale=0.6`, `mixup=0.1`).
-  4. Auto-load class names directly from ONNX model metadata in `chessvision/detector.py` so any trained dataset drops into the API cleanly.
+Although **v1 (`YOLOv8n`)** achieved **99.2% mAP@50** on the held-out Roboflow validation split, testing the exported ONNX model on an unseen 3D wooden chessboard at a steep perspective angle (`docs/position_input_1.png`) revealed severe **single-setup domain shift**—it detected only **4 pieces** (all misclassified) because all 202 v1 training images came from a single green-and-white vinyl studio board.
+
+To diagnose and solve localization domain shift, **v2** upgraded to **`YOLOv8s` (11M params)** trained on a **multi-angle dataset (`chess-pieces-hq`)** with strong geometric & color augmentations (`degrees=20`, `perspective=0.0005`, `hsv_h/s/v`, `scale=0.6`, `mixup=0.1`), plus automatic ONNX metadata class-name loading in `chessvision/detector.py`.
+
+### v1 vs. v2 Benchmark Comparison
+
+| Metric | v1 Baseline (`YOLOv8n`) | v2 Multi-Angle (`YOLOv8s`) |
+|---|---|---|
+| **Dataset** | `chess-pieces-new` (single studio board, 12 classes) | `chess-pieces-hq` (multi-angle, 1-class `chess_piece` localizer) |
+| **Augmentations** | Default YOLO | Strong rotation (`20°`), perspective, HSV, scale, mixup |
+| **Validation mAP@50** | **99.2%** (`0.9924`) | **98.5%** (`0.985`) |
+| **ONNX Model Size** | **12.2 MB** | **44.7 MB** |
+| **Edge ONNX Latency (Apple Silicon CoreML)** | **72.4 ms/frame (13.8 FPS)** | **176.8 ms/frame (5.7 FPS)** |
+| **Unseen Wooden Board (`position_input_1.png`)** | **4 detections** *(collapsed under domain shift)* | **25 detections** *(0.45–0.84 conf across light & dark wood)* |
+
+### Side-by-Side: Unseen 3D Wooden Chessboard (Before vs. After)
+
+| v1 Baseline (`YOLOv8n` — 4 detections) | v2 Multi-Angle (`YOLOv8s` — 25 detections) |
+|---|---|
+| ![v1 on unseen wooden board](docs/v1_ood_pred.jpg) | ![v2 on unseen wooden board](docs/v2_ood_pred.jpg) |
+
+### v2 Training Curves & Precision-Recall
+
+![v2 Training Results](docs/v2_results.svg)
+
+![v2 Precision-Recall Curve](docs/v2_BoxPR_curve.svg)
+
+> **Engineering Takeaway & Next Step:** v2 proved that multi-angle data + domain randomization dramatically fixes localization on unseen boards (`4 → 25` detections), while revealing a clear trade-off between single-class localization (`chess-pieces-hq`) and 12-class fine-grained classification, plus a ~2.4× latency cost (`72 ms → 177 ms`). The natural production v3 architecture is a **2-stage pipeline** (Stage 1: generalized `chess_piece` localizer → Stage 2: lightweight crop classifier for piece type & color, or a merged multi-board 12-class dataset).
 
 ---
 
